@@ -1,4 +1,5 @@
 # Cliente de soporte propio para Windows x64, basado en RustDesk 1.5.5 (AGPL-3.0).
+# Version 3: imagen de empresa desde la carpeta marca e instalacion de unzip.
 # Guardar como .github/workflows/mi-cliente.yml en una rama creada desde la etiqueta 1.5.5.
 name: Mi cliente Windows
 
@@ -105,16 +106,41 @@ jobs:
               ('ProductName = "RustDesk"', f'ProductName = "{app}"'),
               ('FileDescription = "RustDesk Remote Desktop"', f'FileDescription = "{app}"')])
 
-          # Iconos opcionales: sube marca/icon.ico y marca/icon.svg al repositorio
-          for src, targets in {
-              "marca/icon.ico": ["res/icon.ico", "res/tray-icon.ico",
-                                 "flutter/windows/runner/resources/app_icon.ico"],
-              "marca/icon.svg": ["flutter/assets/icon.svg"],
-          }.items():
-              if os.path.exists(src):
-                  for target in targets:
-                      shutil.copyfile(src, target)
           print("Cambios aplicados:", app, server)
+
+      - name: Aplicar la imagen de empresa
+        shell: bash
+        run: |
+          python3 -m pip install --quiet pillow
+          cat > marca.py <<'PY'
+          import os, shutil
+          from PIL import Image
+
+          # Carpeta opcional "marca" en la raiz: icon.png (obligatorio para cambiar el icono),
+          # logo.png o logo_light.png + logo_dark.png, e icon.ico si se quiere uno hecho a mano.
+          assets = "flutter/assets/"
+          if not os.path.exists("marca/icon.png"):
+              print("Sin marca/icon.png: se mantiene el icono original")
+          else:
+              icon = Image.open("marca/icon.png").convert("RGBA")
+              if icon.width != icon.height or icon.width < 256:
+                  raise SystemExit(f"marca/icon.png debe ser cuadrado y de 256 px o mas; es {icon.width}x{icon.height}")
+              icon.resize((256, 256), Image.LANCZOS).save(assets + "icon.png")
+              if os.path.exists("marca/icon.ico"):
+                  shutil.copyfile("marca/icon.ico", "res/icon.ico")
+              else:
+                  icon.save("res/icon.ico", sizes=[(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 128, 256)])
+              icon.save("res/tray-icon.ico", sizes=[(32, 32)])
+              shutil.copyfile("res/icon.ico", "flutter/windows/runner/resources/app_icon.ico")
+              shutil.copyfile("res/icon.ico", assets + "icon.ico")
+              print("Icono de empresa aplicado")
+          for name in ("logo.png", "logo_light.png", "logo_dark.png"):
+              if os.path.exists("marca/" + name):
+                  Image.open("marca/" + name).verify()
+                  shutil.copyfile("marca/" + name, assets + name)
+                  print("Logo aplicado:", name)
+          PY
+          python3 marca.py
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -126,6 +152,14 @@ jobs:
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with:
           version: ${{ env.LLVM_VERSION }}
+
+      - name: Asegurar que hay unzip para instalar Flutter
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+            echo "C:/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+          fi
 
       - name: Install flutter
         id: flutter
